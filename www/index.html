@@ -1,0 +1,236 @@
+<!-- MODAL MAP -->
+<div class="modal" id="mapModal"><div class="panel">
+<h3>Peta Dunia (Skala MOBA • 110 Warga)</h3>
+<canvas id="miniMap" width="380" height="170" style="width:100%;background:#1d3557;border-radius:8px;margin:10px 0"></canvas>
+<p style="font-size:12px;color:#ccc;margin-bottom:6px">Pilih Suasana Langit:</p>
+<div class="row">
+<button class="act" style="flex:1;background:#3a86ff" onclick="setWeather('pagi')">☀️ Pagi Hari</button>
+<button class="act" style="flex:1;background:#fb5607" onclick="setWeather('sore')">🌇 Sore / Sunset</button>
+<button class="act" style="flex:1;background:#2ec4b6" onclick="setWeather('malam')">🌌 Aurora Malam</button>
+</div>
+<button class="act" style="width:100%;margin-top:10px;background:#555" onclick="closeModals()">Tutup Map</button>
+</div></div>
+
+<!-- MODAL TAS (MAX 60 BENDA) -->
+<div class="modal" id="bagModal"><div class="panel">
+<div class="row"><h3>Tas Penyimpanan (<span id="bagCount">0</span>/60)</h3><button class="act" style="background:#555" onclick="closeModals()">Tutup</button></div>
+<p style="font-size:12px;color:#bbb">Dekati benda bercahaya di desa/pantai untuk mengambilnya.</p>
+<div class="bag-grid" id="bagGrid"></div>
+</div></div>
+
+<!-- MODAL PENGATURAN & PROFIL -->
+<div class="modal" id="setModal"><div class="panel">
+<div class="row"><h3>Pengaturan</h3><button class="act" style="background:#555" onclick="closeModals()">Tutup</button></div>
+<div class="row"><span>Tampilan FPS</span><input type="checkbox" id="chkFps" checked onchange="toggleFps()"></div>
+<div class="row"><span>Kualitas Grafik & Blur</span>
+<select id="gfxSel" onchange="applyGraphics()"><option value="low">Rendah</option><option value="med">Sedang</option><option value="high" selected>Tinggi (Motion Blur)</option></select>
+</div>
+<div class="row"><span>FPS Unlock (60 FPS)</span>
+<select id="fpsMode" onchange="updateFpsLabel()"><option>Berat</option><option>Maksimal</option><option selected>Mulus</option></select>
+</div>
+<div class="row"><span>Kamera Galeri</span><button class="act" onclick="takePhoto()">📸 Ambil Foto</button></div>
+<hr style="border-color:#444;margin:12px 0">
+<h4>Informasi Akun & Profil</h4>
+<div class="prof-head" id="profBg"><div class="prof-av" id="profAv"></div></div>
+<div class="row"><input type="text" id="nickInput" value="Sahabat" placeholder="Nama Panggilan" style="flex:1"></div>
+<div class="row">
+<button class="act" style="background:#457b9d" onclick="document.getElementById('inAv').click()">Foto Profil</button>
+<button class="act" style="background:#457b9d" onclick="document.getElementById('inBg').click()">Bg Profil</button>
+</div>
+<input type="file" id="inAv" accept="image/" hidden><input type="file" id="inBg" accept="image/" hidden>
+</div></div>
+
+<!-- MODAL OBROLAN NPC -->
+<div class="modal" id="chatModal"><div class="panel">
+<h3 id="chatTitle">Warga Desa</h3>
+<p id="chatBody" style="margin:12px 0;line-height:1.5;color:#f1faee"></p>
+<div id="chatChoices" style="display:flex;flex-direction:column;gap:8px"></div>
+</div></div>
+
+<script>
+let chosenChar='Putri',weather='sunset',nearNpc=null,bag=[],isCrouch=false,yaw=0,pitch=0.15;
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(65,window.innerWidth/window.innerHeight,0.1,600);
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.setSize(window.innerWidth,window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const sun=new THREE.DirectionalLight(0xffd29d,1.3);sun.position.set(60,90,40);scene.add(sun);
+const amb=new THREE.AmbientLight(0xffe5d9,0.7);scene.add(amb);
+
+// Tekstur Dunia: Pedesaan, Sawah, Perkotaan, & Laut Transparan
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(320,320,32,32),new THREE.MeshStandardMaterial({color:0x588157,roughness:0.85}));
+ground.rotation.x=-Math.PI/2;scene.add(ground);
+// Sawah hijau kekuningan
+const paddy=new THREE.Mesh(new THREE.PlaneGeometry(110,90),new THREE.MeshStandardMaterial({color:0x8ac926,roughness:0.9}));
+paddy.rotation.x=-Math.PI/2;paddy.position.set(-70,0.08,-40);scene.add(paddy);
+// Jalan Raya Perkotaan & Desa
+const road=new THREE.Mesh(new THREE.PlaneGeometry(18,300),new THREE.MeshStandardMaterial({color:0x343a40,roughness:0.95}));
+road.rotation.x=-Math.PI/2;road.position.set(15,0.1,0);scene.add(road);
+// Air Laut Biru Tua & Muda Transparan
+const seaDeep=new THREE.Mesh(new THREE.PlaneGeometry(320,120),new THREE.MeshStandardMaterial({color:0x023e8a,transparent:true,opacity:0.88}));
+seaDeep.rotation.x=-Math.PI/2;seaDeep.position.set(0,0.05,150);scene.add(seaDeep);
+const seaShallow=new THREE.Mesh(new THREE.PlaneGeometry(320,45),new THREE.MeshStandardMaterial({color:0x48cae4,transparent:true,opacity:0.62}));
+seaShallow.rotation.x=-Math.PI/2;seaShallow.position.set(0,0.12,95);scene.add(seaShallow);
+
+// Bangunan Perumahan, Pedesaan & Kota
+for(let i=0;i<36;i++){
+const isCity=i%2===0,h=isCity?8+Math.random()*16:4+Math.random()*3;
+const b=new THREE.Mesh(new THREE.BoxGeometry(isCity?7:6,h,isCity?7:6),new THREE.MeshStandardMaterial({color:isCity?0x6c757d:0xe09f3e,roughness:isCity?0.4:0.9}));
+b.position.set(isCity?32+(i%3)*14:-30-(i%4)14,h/2,-110+i6);scene.add(b);
+}
+
+// Aurora Malam (terlihat saat suasana malam)
+const aurora=new THREE.Mesh(new THREE.PlaneGeometry(260,35),new THREE.MeshBasicMaterial({color:0x2ec4b6,transparent:true,opacity:0.35,side:THREE.DoubleSide}));
+aurora.position.set(0,65,-110);aurora.visible=false;scene.add(aurora);
+
+// Karakter Utama (Putri / Xie Yu La)
+const playerGroup=new THREE.Group();
+const bodyMesh=new THREE.Mesh(new THREE.CylinderGeometry(0.45,0.55,1.4,12),new THREE.MeshStandardMaterial({color:0xffffff}));bodyMesh.position.y=0.9;
+const headMesh=new THREE.Mesh(new THREE.SphereGeometry(0.42,14,14),new THREE.MeshStandardMaterial({color:0xffe0cd}));headMesh.position.y=1.9;
+const hairMesh=new THREE.Mesh(new THREE.ConeGeometry(0.55,1.2,12),new THREE.MeshStandardMaterial({color:0xe5e5e5}));hairMesh.position.set(0,1.7,-0.25);
+playerGroup.add(bodyMesh,headMesh,hairMesh);playerGroup.position.set(0,0,10);scene.add(playerGroup);
+
+// 110 NPC Terbatas (Pekerja 33th, Kakek, Ibu-ibu, SD, SMP, Pasangan SMA)
+const npcs=[];
+const roles=[
+{role:"Pekerja Keras (33 th)",col:0x3d5a80,chat:"Pagi sampai sore mengurus sawah dan toko, tapi melihat langit tenang begini rasa lelah langsung hilang."},
+{role:"Kakek Tua",col:0x8d99ae,chat:"Duduk santai di bangku desa bersama teman lama adalah kebahagiaan paling sederhana, Nak."},
+{role:"Ibu-Ibu Desa",col:0xe07a5f,chat:"Tadi kami baru saja mengobrol soal panen dan suasana sore yang hangat di pinggir pantai."},
+{role:"Anak SD",col:0xffbe0b,chat:"Halo Kak! Aku baru pulang lewat jalan desa, air lautnya jernih banget hari ini!"},
+{role:"Anak SMP",col:0x43aa8b,chat:"Jalan kaki bareng teman-teman melewati sawah sore-sore memang paling asyik."},
+{role:"Pasangan SMA",col:0xff758f,chat:"Kami lagi menikmati suasana tenang berdua di dekat taman kota. Indah banget pemandangannya!"}
+];
+for(let i=0;i<110;i++){
+const r=roles[i%roles.length];
+const g=new THREE.Group();
+const m=new THREE.Mesh(new THREE.CylinderGeometry(0.4,0.45,1.45,10),new THREE.MeshStandardMaterial({color:r.col}));m.position.y=0.8;
+const h=new THREE.Mesh(new THREE.SphereGeometry(0.36,10,10),new THREE.MeshStandardMaterial({color:0xf4cbb2}));h.position.y=1.75;
+g.add(m,h);
+const nx=-120+Math.random()*240,nz=-110+Math.random()*185;
+g.position.set(nx,0,nz);scene.add(g);
+npcs.push({mesh:g,role:r.role,chat:r.chat,vx:(Math.random()-0.5)*0.04,vz:(Math.random()-0.5)*0.04,targetPlayer:false});
+}
+
+// 60 Benda Sehari-hari & Mainan
+const itemNames=["Topi Jerami","Kamera Mini","Layang-layang","Buku Catatan","Bola Pantai","Payung","Lentera","Bekal Teh","Kerang Laut","Bunga Matahari"];
+const worldItems=[];
+for(let i=0;i<60;i++){
+const it=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.6,0.6),new THREE.MeshStandardMaterial({color:0xffd166,emissive:0x553300}));
+it.position.set(-110+Math.random()*220,0.4,-100+Math.random()*180);scene.add(it);
+worldItems.push({mesh:it,name:itemNames[i%itemNames.length],taken:false});
+}
+
+function selectChar(name){
+chosenChar=name;
+document.getElementById('pickPutri').classList.toggle('sel',name==='Putri');
+document.getElementById('pickXie').classList.toggle('sel',name==='Xie Yu La');
+hairMesh.material.color.setHex(name==='Putri'?0xebedf0:0xf291d7);
+bodyMesh.material.color.setHex(name==='Putri'?0x3d5a80:0xffffff);
+}
+function startGame(){document.getElementById('startMenu').style.display='none';}
+function openModal(id){closeModals();document.getElementById(id).style.display='flex';if(id==='mapModal')drawMiniMap();}
+function closeModals(){document.querySelectorAll('.modal').forEach(m=>m.style.display='none');}
+
+function setWeather(w){
+weather=w;aurora.visible=(w==='malam');
+const wf=document.getElementById('warmFilter');
+if(w==='pagi'){scene.background=new THREE.Color(0x90e0ef);sun.color.setHex(0xfff3b0);sun.intensity=1.4;wf.style.background='rgba(255,245,200,0.08)';}
+else if(w==='sore'){scene.background=new THREE.Color(0xf48c06);sun.color.setHex(0xff9e00);sun.intensity=1.2;wf.style.background='rgba(255,140,50,0.18)';}
+else{scene.background=new THREE.Color(0x0b132b);sun.color.setHex(0x5bc0be);sun.intensity=0.6;wf.style.background='rgba(46,196,182,0.10)';}
+updateFpsLabel();closeModals();
+}
+setWeather('sore');
+
+function drawMiniMap(){
+const mc=document.getElementById('miniMap'),ctx=mc.getContext('2d');
+ctx.fillStyle='#588157';ctx.fillRect(0,0,380,170);
+ctx.fillStyle='#0077b6';ctx.fillRect(0,130,380,40);
+ctx.fillStyle='#8ac926';ctx.fillRect(30,20,120,60);
+ctx.fillStyle='#adb5bd';ctx.fillRect(210,20,130,80);
+const px=190+(playerGroup.position.x/160)*180,pz=85+(playerGroup.position.z/160)*80;
+ctx.fillStyle='#ffbe0b';ctx.beginPath();ctx.arc(px,pz,5,0,7);ctx.fill();
+}
+
+function openBag(){
+
+document.getElementById('bagCount').innerText=bag.length; const g=document.getElementById('bagGrid');g.innerHTML=''; for(let i=0;i<60;i++){const d=document.createElement('div');d.className='slot';d.innerText=bag[i]||'-';g.appendChild(d);} openModal('bagModal'); } function talkToNpc(){ if(!nearNpc)return; document.getElementById('chatTitle').innerText=nearNpc.role; document.getElementById('chatBody').innerText=nearNpc.chat; const ch=document.getElementById('chatChoices');ch.innerHTML=''; ["Senang bertemu denganmu!","Suasana di sini damai sekali.","Sampai jumpa lagi!"].forEach(txt=>{ const b=document.createElement('button');b.className='act';b.innerText=txt;b.onclick=closeModals;ch.appendChild(b); }); openModal('chatModal'); } // Fitur Empati NPC saat kirim Emoji Sedih/Nangis/Marah function triggerEmotion(emo){ const nick=document.getElementById('nickInput').value||'Teman'; const sorted=[...npcs].sort((a,b)=>a.mesh.position.distanceTo(playerGroup.position)-b.mesh.position.distanceTo(playerGroup.position)); const count=1+Math.floor(Math.random()*3); for(let i=0;i{ document.getElementById('chatTitle').innerText=${sorted[0].role} menghampirimu; document.getElementById('chatBody').innerText="${nick}, kenapa kamu terlihat ${emo}?"; const ch=document.getElementById('chatChoices');ch.innerHTML=''; const b1=document.createElement('button');b1.className='act';b1.innerText='Tidak apa-apa, terima kasih sudah peduli.';b1.onclick=()=>{sorted.forEach(n=>n.targetPlayer=false);closeModals();}; const b2=document.createElement('button');b2.className='act';b2.style.background='#3a86ff';b2.innerText='Ada sesuatu yang ingin kutanyakan...'; b2.onclick=()=>{ document.getElementById('chatBody').innerText='"Tentu, ceritakan saja. Kita di sini untuk saling menemani dan menikmati hari yang tenang."'; ch.innerHTML=''; ["Bagaimana cara menikmati hari yang berat?","Tempat mana yang paling tenang di sini?","Terima kasih, perasaanku sudah lebih baik."].forEach(q=>{ const qb=document.createElement('button');qb.className='act';qb.innerText=q; qb.onclick=()=>{ document.getElementById('chatBody').innerText='"Tarik napas pelan, lihat ombak biru di pantai atau aurora malam. Semua akan baik-baik saja."'; ch.innerHTML='Tutup Obrolan'; sorted.forEach(n=>n.targetPlayer=false); }; ch.appendChild(qb); }); }; ch.append(b1,b2);openModal('chatModal'); },900); } // Pengaturan, Profil & Kamera Galeri function toggleFps(){document.getElementById('fpsBox').style.display=document.getElementById('chkFps').checked?'block':'none';} function updateFpsLabel(){document.getElementById('fpsBox').innerText=60 FPS • ${document.getElementById('fpsMode').value} | ${weather.toUpperCase()};} function applyGraphics(){const v=document.getElementById('gfxSel').value;renderer.setPixelRatio(v==='low'?0.65:v==='med'?1:window.devicePixelRatio);} function takePhoto(){ renderer.render(scene,camera); const a=document.createElement('a');a.href=renderer.domElement.toDataURL('image/png'); a.download=VisualSantai_${Date.now()}.png;a.click(); } ['inAv','inBg'].forEach(id=>{ document.getElementById(id).addEventListener('change',e=>{ const f=e.target.files[0];if(!f)return; const r=new FileReader();r.onload=ev=>{document.getElementById(id==='inAv'?'profAv':'profBg').style.backgroundImage=url(${ev.target.result});};r.readAsDataURL(f); }); }); // Kontrol Joystick, Lompat, Jongkok, & Geser Mata (Free Fire Style) let joyId=null,jx=0,jz=0,vy=0,onGround=true,eyeId=null,lastEyeX=0,lastEyeY=0; const jb=document.getElementById('joyBase'),jk=document.getElementById('joyKnob'); jb.addEventListener('touchstart',e=>{joyId=e.changedTouches[0].identifier;}); window.addEventListener('touchmove',e=>{ for(const t of e.changedTouches){ if(t.identifier===joyId){const r=jb.getBoundingClientRect();let dx=t.clientX-(r.left+48),dy=t.clientY-(r.top+48),d=Math.hypot(dx,dy);if(d>40){dx=dx/d40;dy=dy/d40;}jk.style.transform=translate(${dx}px,${dy}px);jx=dx/40;jz=dy/40;} if(t.identifier===eyeId){yaw-=(t.clientX-lastEyeX)*0.008;pitch=Math.max(-0.3,Math.min(0.8,pitch+(t.clientY-lastEyeY)*0.006));lastEyeX=t.clientX;lastEyeY=t.clientY;} } }); window.addEventListener('touchend',e=>{for(const t of e.changedTouches){if(t.identifier===joyId){joyId=null;jx=0;jz=0;jk.style.transform='translate(0,0)';}if(t.identifier===eyeId)eyeId=null;}}); document.getElementById('btnEye').addEventListener('touchstart',e=>{eyeId=e.changedTouches[0].identifier;lastEyeX=e.changedTouches[0].clientX;lastEyeY=e.changedTouches[0].clientY;}); document.getElementById('btnJump').addEventListener('touchstart',()=>{if(onGround){vy=0.26;onGround=false;}}); document.getElementById('btnCrouch').addEventListener('touchstart',()=>{isCrouch=!isCrouch;playerGroup.scale.y=isCrouch?0.65:1;}); function animate(){ requestAnimationFrame(animate); const spd=isCrouch?0.09:0.18; const fwd=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)); playerGroup.position.addScaledVector(fwd,-jzspd).addScaledVector(right,jxspd); if(Math.hypot(jx,jz)>0.1)playerGroup.rotation.y=Math.atan2(-jxMath.cos(yaw)-jzMath.sin(yaw),jxMath.sin(yaw)-jzMath.cos(yaw)); vy-=0.015;playerGroup.position.y+=vy;if(playerGroup.position.y<=0){playerGroup.position.y=0;vy=0;onGround=true;} playerGroup.position.x=Math.max(-145,Math.min(145,playerGroup.position.x)); playerGroup.position.z=Math.max(-145,Math.min(92,playerGroup.position.z)); // Ambil Benda Otomatis (Maks 60) if(bag.length<60){worldItems.forEach(it=>{if(!it.taken&&it.mesh.position.distanceTo(playerGroup.position)<2.2){it.taken=true;it.mesh.visible=false;bag.push(it.name);}});} // Update 110 NPC & Cek Tanda Tanya (?) nearNpc=null; npcs.forEach(n=>{ if(n.targetPlayer){n.mesh.position.lerp(playerGroup.position,0.02);} else{n.mesh.position.x+=n.vx;n.mesh.position.z+=n.vz;if(Math.abs(n.mesh.position.x)>135)n.vx*=-1;if(Math.abs(n.mesh.position.z)>90)n.vz*=-1;} if(n.mesh.position.distanceTo(playerGroup.position)<3.6)nearNpc=n; }); document.getElementById('btnTalk').style.display=nearNpc?'flex':'none'; // Kamera TPS mengikuti pemain & Geser Mata 360° const camDist=6.5; camera.position.set(playerGroup.position.x+Math.sin(yaw)camDist,playerGroup.position.y+2.6+pitch4,playerGroup.position.z+Math.cos(yaw)*camDist); camera.lookAt(playerGroup.position.x,playerGroup.position.y+1.5,playerGroup.position.z); renderer.render(scene,camera); } animate();
+cat << 'EOF' > www/index.html
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>Visual Santai</title>
+<script src="https://cloudflare.com"></script>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;user-select:none;-webkit-user-select:none;font-family:sans-serif;font-weight:500}
+  body{overflow:hidden;background:#1a120b;touch-action:none}
+  canvas{display:block;width:100vw;height:100vh}
+  /* Filter cahaya hangat (Warm Tone) */
+  #warmFilter{position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle,rgba(255,210,150,0.08),rgba(255,140,60,0.18));z-index:2}
+  /* Menu Awal ala Minecraft */
+  #startMenu{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(180deg,#ff7e47,#feb47b 55%,#2b5876)}
+  .preview-strip{display:flex;gap:8px;margin-bottom:14px}
+  .prev-card{width:95px;height:54px;border:2px solid #fff;border-radius:4px;display:flex;align-items:end;padding:4px;color:#fff;font-size:11px;text-shadow:1px 1px 2px #000}
+  .mc-title{font-size:32px;color:#fff;text-shadow:3px 3px 0 #3a2618;margin-bottom:12px;letter-spacing:1px}
+  .char-pick{display:flex;gap:10px;margin-bottom:14px}
+  .char-box{padding:8px 14px;background:rgba(40,40,40,0.75);border:2px solid #aaa;color:#fff;min-width:135px;text-align:center}
+  .char-box.sel{border-color:#ffd166;background:rgba(90,65,30,0.9)}
+  .mc-btn{width:270px;padding:12px;margin:5px 0;background:#6e6e6e;border:3px solid #222;border-top-color:#aaa;border-left-color:#aaa;color:#fff;font-size:16px;text-align:center;text-shadow:2px 2px 0 #222}
+  .mc-btn:active{background:#525252}
+  /* HUD & Kontrol */
+  .ui{position:fixed;background:rgba(130,130,135,0.32);border:2px solid rgba(255,255,255,0.35);color:#fff;display:flex;align-items:center;justify-content:center;z-index:10}
+  #fpsBox{position:fixed;top:10px;left:12px;background:rgba(0,0,0,0.45);color:#ffd166;padding:5px 10px;border-radius:6px;font-size:12px;z-index:10}
+  #btnMap{top:10px;right:12px;width:92px;height:44px;border-radius:8px;font-size:13px}
+  #btnBag{bottom:135px;left:32px;width:54px;height:54px;border-radius:12px;font-size:12px}
+  #joyBase{position:fixed;bottom:24px;left:26px;width:96px;height:96px;border-radius:50%;background:rgba(130,130,135,0.28);border:2px solid rgba(255,255,255,0.35);z-index:10}
+  #joyKnob{position:absolute;top:28px;left:28px;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,0.45)}
+  #btnJump{bottom:26px;right:24px;width:64px;height:64px;border-radius:50%;font-size:12px}
+  #btnCrouch{bottom:26px;right:100px;width:64px;height:64px;border-radius:50%;font-size:12px}
+  #btnEye{bottom:102px;right:34px;width:64px;height:64px;border-radius:50%;font-size:11px;background:rgba(255,180,80,0.35)}
+  #btnTalk{display:none;bottom:115px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:20px;background:#ffb703;color:#111;font-weight:bold;z-index:15}
+  #emojiBar{position:fixed;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:8px;z-index:10}
+  .emo-btn{padding:5px 10px;background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.3);border-radius:14px;color:#fff;font-size:15px}
+  /* Modals */
+  .modal{display:none;position:fixed;inset:0;background:rgba(15,18,26,0.88);z-index:40;flex-direction:column;align-items:center;justify-content:center;color:#fff;padding:16px}
+  .panel{background:#262b38;border:2px solid #888;border-radius:10px;padding:16px;width:90%;max-width:460px;max-height:85vh;overflow-y:auto}
+  .row{display:flex;justify-content:space-between;align-items:center;margin:10px 0;gap:8px}
+  select,input[type="text"],button.act{padding:7px 10px;border-radius:6px;border:1px solid #666;background:#1a1e26;color:#fff;font-size:13px}
+  button.act{background:#e07a5f;border:none}
+  .bag-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:10px}
+  .slot{height:44px;background:#1a1e26;border:1px solid #555;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px;text-align:center;padding:2px}
+  .prof-head{height:90px;background:#3d405b;background-size:cover;background-position:center;border-radius:8px;position:relative;margin-bottom:32px}
+  .prof-av{width:56px;height:56px;border-radius:50%;border:2px solid #fff;background:#f291d7;background-size:cover;position:absolute;bottom:-24px;left:14px}
+</style>
+</head>
+<body>
+<div id="warmFilter"></div>
+<div id="startMenu">
+  <div class="preview-strip">
+    <div class="prev-card" style="background:linear-gradient(#ff6b35,#f7c59f)">Sunset</div>
+    <div class="prev-card" style="background:linear-gradient(#0b132b,#2ec4b6)">Aurora Malam</div>
+    <div class="prev-card" style="background:linear-gradient(#48cae4,#ade8f4)">Pagi Cerah</div>
+  </div>
+  <div class="mc-title">Visual Santai</div>
+  <div class="char-pick">
+    <div class="char-box sel" id="pickPutri" onclick="selectChar('Putri')"><b>Putri</b><br><small>Anime Rusia (Perak)</small></div>
+    <div class="char-box" id="pickXie" onclick="selectChar('Xie Yu La')"><b>Xie Yu La</b><br><small>Rambut Pink</small></div>
+  </div>
+  <div class="mc-btn" onclick="startGame()">Mulai</div>
+  <div class="mc-btn" onclick="openModal('setModal')">Pengaturan</div>
+</div>
+
+<div id="fpsBox">60 FPS • Mulus | Sunset</div>
+<div id="emojiBar">
+  <div class="emo-btn" onclick="triggerEmotion('sedih')">😢 Sedih</div>
+  <div class="emo-btn" onclick="triggerEmotion('nangis')">😭 Nangis</div>
+  <div class="emo-btn" onclick="triggerEmotion('marah')">😡 Marah</div>
+</div>
+<div class="ui" id="btnMap" onclick="openModal('mapModal')">MAP 🗺️</div>
+<div class="ui" id="btnBag" onclick="openBag()">TAS 🎒</div>
+<div id="joyBase"><div id="joyKnob"></div></div>
+<div class="ui" id="btnEye">👁️ LIHAT</div>
+<div class="ui" id="btnCrouch">JONGKOK</div>
+<div class="ui" id="btnJump">LOMPAT</div>
+<div class="ui" id="btnTalk" onclick="talkToNpc()">❓ Ngobrol</div>
